@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Masked Script Trainer</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      margin: 0;
+      padding: 20px;
+      background: #f5f5f7;
+      color: #222;
+    }
+    h1 {
+      font-size: 1.4rem;
+      margin: 0 0 10px;
+    }
+    .panel {
+      background: #fff;
+      border-radius: 12px;
+      padding: 16px 18px;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.06);
+      margin-bottom: 16px;
+    }
+    label {
+      font-size: 0.9rem;
+      font-weight: 600;
+      display: block;
+      margin-bottom: 6px;
+    }
+    textarea {
+      width: 100%;
+      min-height: 160px;
+      resize: vertical;
+      padding: 10px;
+      border-radius: 8px;
+      border: 1px solid #ccc;
+      font-family: inherit;
+      font-size: 0.95rem;
+      line-height: 1.4;
+      box-sizing: border-box;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      margin-top: 10px;
+    }
+    .slider-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 1 1 220px;
+    }
+    .slider-group input[type="range"] {
+      flex: 1;
+    }
+    .percent-label {
+      min-width: 48px;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      font-size: 0.9rem;
+    }
+    button {
+      padding: 8px 18px;
+      border-radius: 999px;
+      border: none;
+      background: #2563eb;
+      color: #fff;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease, transform 0.05s ease;
+      white-space: nowrap;
+    }
+    button:hover {
+      background: #1d4ed8;
+    }
+    button:active {
+      transform: translateY(1px);
+    }
+    #output {
+      min-height: 160px;
+      white-space: pre-wrap;
+      font-size: 0.95rem;
+      line-height: 1.4;
+    }
+    .masked-word {
+      cursor: pointer;
+      border-bottom: 1px dotted #999;
+    }
+    .masked-word:hover {
+      background: #fff4cc;
+    }
+    .hint {
+      font-size: 0.8rem;
+      color: #666;
+      margin-top: 4px;
+    }
+  </style>
+</head>
+<body>
+  <div class="panel">
+    <h1>Script Masking Trainer</h1>
+    <label for="inputText">Input text</label>
+    <textarea id="inputText" placeholder="Paste your script here..."></textarea>
+
+    <div class="controls">
+      <div class="slider-group">
+        <label for="ratio" style="margin-bottom:0;">Mask ratio</label>
+        <input id="ratio" type="range" min="0" max="100" value="30">
+        <div class="percent-label" id="ratioLabel">30%</div>
+      </div>
+      <button id="runBtn">Run</button>
+    </div>
+    <div class="hint">
+      Hover over masked words (dashes) in the result to see the original word.
+    </div>
+  </div>
+
+  <div class="panel">
+    <label>Output</label>
+    <div id="output"></div>
+  </div>
+
+  <script>
+    const inputEl = document.getElementById('inputText');
+    const ratioEl = document.getElementById('ratio');
+    const ratioLabelEl = document.getElementById('ratioLabel');
+    const runBtn = document.getElementById('runBtn');
+    const outputEl = document.getElementById('output');
+
+    ratioEl.addEventListener('input', () => {
+      ratioLabelEl.textContent = ratioEl.value + '%';
+    });
+
+    runBtn.addEventListener('click', () => {
+      const text = inputEl.value || '';
+      const ratio = Number(ratioEl.value) / 100;
+      const segments = [];
+      const wordIndices = [];
+
+      // Split into word/non-word segments using English letters as "words"
+      let lastIndex = 0;
+      const wordRegex = /[A-Za-z]+/g;
+      let match;
+
+      while ((match = wordRegex.exec(text)) !== null) {
+        const start = match.index;
+        const end = wordRegex.lastIndex;
+
+        // Non-word segment before this word
+        if (start > lastIndex) {
+          segments.push({
+            text: text.slice(lastIndex, start),
+            isWord: false
+          });
+        }
+
+        const wordText = text.slice(start, end);
+        const isAlreadyMasked = /^-+$/.test(wordText);
+
+        const segIndex = segments.length;
+        segments.push({
+          text: wordText,
+          isWord: true,
+          masked: false,
+          original: wordText,
+          maskedText: null,
+          eligible: !isAlreadyMasked
+        });
+
+        if (!isAlreadyMasked) {
+          wordIndices.push(segIndex);
+        }
+
+        lastIndex = end;
+      }
+
+      // Trailing non-word segment
+      if (lastIndex < text.length) {
+        segments.push({
+          text: text.slice(lastIndex),
+          isWord: false
+        });
+      }
+
+      // Decide how many words to mask
+      const numToMask = Math.floor(wordIndices.length * ratio);
+
+      // Shuffle eligible word indices (Fisher–Yates)
+      for (let i = wordIndices.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [wordIndices[i], wordIndices[j]] = [wordIndices[j], wordIndices[i]];
+      }
+
+      const selected = wordIndices.slice(0, numToMask);
+
+      // Apply masking
+      for (const idx of selected) {
+        const seg = segments[idx];
+        const len = seg.text.length;
+        seg.masked = true;
+        seg.maskedText = '-'.repeat(len);
+      }
+
+      // Render result
+      outputEl.innerHTML = '';
+
+      segments.forEach(seg => {
+        if (!seg.isWord) {
+          // Non-word: keep as plain text
+          outputEl.appendChild(document.createTextNode(seg.text));
+        } else if (seg.masked) {
+          const span = document.createElement('span');
+          span.className = 'masked-word';
+          span.textContent = seg.maskedText;
+          span.dataset.original = seg.original;
+          span.dataset.masked = seg.maskedText;
+
+          span.addEventListener('mouseenter', () => {
+            span.textContent = span.dataset.original;
+          });
+          span.addEventListener('mouseleave', () => {
+            span.textContent = span.dataset.masked;
+          });
+
+          outputEl.appendChild(span);
+        } else {
+          // Unmasked word
+          outputEl.appendChild(document.createTextNode(seg.text));
+        }
+      });
+    });
+  </script>
+</body>
+</html>
+
